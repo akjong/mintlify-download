@@ -1,205 +1,117 @@
-# Agent Guidelines for docs-download
+# docs-download — Agent Instructions
 
-Coding guidelines for agentic coding assistants working on the docs-download project.
+## Overview
 
-## Project Overview
+A documentation scraper that discovers every page of a documentation site and downloads it as local Markdown. One package per supported platform, one console script per platform, all built on the shared `src/docs_download/` core.
 
-A Python CLI tool that scrapes documentation from Mintlify, GitBook, MkDocs, and ReadMe sites to local Markdown files. Uses asyncio for concurrent downloads.
+- Layout: `src/<platform>_download/` holds one package per platform (`cli.py` and `scraper.py` per package), `src/docs_download/` holds the shared core, `docs/` and `pancakeswap/` hold the checked-in output.
+- Tooling: `uv` for the environment, `ruff` for lint and format, `pytest` reserved for the test suite that still has to be written.
+- Instruction source: this file is the single source of truth for the repository.
 
-## Build/Lint/Test Commands
+## Non-negotiables
 
-### Development Setup
+- Surgical edits only: every changed line must trace to the request. No drive-by refactors, no reformatting untouched code, no deleting pre-existing dead code (mention it instead).
+- Fix root causes. Never silence a warning, weaken a check, or patch a symptom to make a gate pass.
+- Never report completion while a `just` gate below fails. Report the failure verbatim and stop.
+- Stop and ask when a request is ambiguous, conflicts with existing conventions, or requires credentials, publishing, or destructive operations.
+- When a correction reveals a missing rule, add one specific rule here ("always X for Y", never "be careful with Y"); delete rules that never catch real errors.
+
+## Scope
+
+- `src/<platform>_download/` holds one platform. A new platform gets a new package with its own `cli.py` and `scraper.py`, and its own console script in `pyproject.toml`.
+- `src/docs_download/` holds the shared core: the scraper base class, the configuration dataclass, the URL normalization, and the download pipeline.
+- The `docs/` and `pancakeswap/` directories hold checked-in output. Never regenerate them as part of an unrelated change.
+- English only in code, comments, docs, and commit messages.
+
+## Execution
+
+- Parallelize aggressively: dispatch subagents for independent research, exploration, and implementation.
+- NEVER use `git worktree`. Edit the current branch in place.
+- A new scraper needs a test before it is considered done. The repository has no test suite yet, so create `tests/` and update the `just test` recipe in the same change.
+
+## Verification loop
+
+After each feature or bug fix, in order; any failure means the task is not done:
 
 ```bash
-# Install all dependencies (production + dev)
-make dev-install
-# or
-uv sync --group dev
-
-# Install only production dependencies
-make install
-# or
-uv sync
+just format
+just lint
+just build
 ```
 
-### Code Quality
+`just test` currently reports that the suite is missing. Run it once the test suite exists.
+
+## uv rules
+
+- Never hand-edit dependency versions in `pyproject.toml`. Runtime deps: `uv add <package>`; dev deps: `uv add --group dev <package>`.
+- Always execute code through `uv run`. Commit `uv.lock`; install everything with `uv sync --all-groups`.
+- `uv lock --upgrade` refreshes pins; never edit `uv.lock` by hand.
+
+## Dependency choices
+
+Preferred defaults: httpx, orjson, msgspec, click, polars, anyio, structlog, pydantic.
+
+- HTTP: `httpx` with `h2`; never `requests` and `aiohttp`.
+- HTML: `beautifulsoup4` for parsing, `markdownify` or `html2text` for conversion; never a hand-rolled tag stripper.
+- JSON: `orjson` over stdlib `json` and `ujson`.
+- Browser rendering: `playwright` only for the platforms that need it; a static site never opens a browser.
+- Forbidden by default: `requests`, `pandas`, `print()` for logging and diagnostics.
+
+## Code conventions
+
+- Python 3.10 or newer, `uv` as the package manager, a 100-character line limit, double quotes, 4-space indent.
+- Full type annotations on every public function; `X | None` unions, never `Optional` and never `Union`.
+- Import order: standard library, then third-party, then local, each group alphabetized and separated by a blank line.
+- Naming: PascalCase for classes, snake_case for functions and variables, a leading underscore for private methods, UPPER_SNAKE_CASE for constants.
+- Configuration and data structures use `dataclasses`; the shared `ScraperConfig` shape stays stable across the platform packages.
+- Errors: raise a typed domain error such as `ScrapingError` and chain the cause with `from`. Never swallow a failure with a bare `except`.
+- Async: `asyncio` with a bounded `asyncio.Semaphore`, an `httpx.AsyncClient` per run, and `asyncio.wait_for` for every network timeout. Never block the event loop with a synchronous request.
+- Docstrings: a triple-quoted docstring on every public function, class, and module.
+- CLI: `click` for the interface, `rich` for the output, a sensible default for every option, help text on every option, and a `KeyboardInterrupt` handler for a graceful shutdown.
+- Ruff runs the `E`, `W`, `F`, `I`, `B`, `C4`, and `UP` rules; `E501`, `B008`, and `C901` are disabled.
+
+## Architecture patterns
+
+- Separate configuration from implementation: every scraper takes a dataclass and returns a result, it never reads global state.
+- Use composition over inheritance; a platform package wires the shared pieces together.
+- Keep each scraper focused on a single platform and a single responsibility.
+
+## Data flow
+
+1. Parse and validate the configuration.
+2. Discover the URLs, through `mint.json`, a sitemap, an API category tree, or HTML navigation.
+3. Filter and deduplicate the URLs.
+4. Download the content concurrently.
+5. Process the images and rewrite the references.
+6. Validate and save the files.
+7. Report the statistics.
+
+## Security
+
+- Validate every URL so a path traversal cannot escape the output directory.
+- Sanitize and normalize every file path before writing.
+- Set an explicit timeout on every request.
+- Never log sensitive data.
+
+## Running the application
 
 ```bash
-# Check for linting issues
-make lint                   # or: uv run ruff check .
-
-# Auto-fix linting issues
-make lint-fix               # or: uv run ruff check --fix .
-
-# Format code
-make format                 # or: uv run ruff format .
-
-# Run comprehensive checks
-make check                  # or: uv run ruff check . && uv run ruff format --check .
-```
-
-### Testing
-
-```bash
-# Run all tests
-uv run python -m pytest tests/ -v
-
-# Run a single test file
-uv run python -m pytest tests/test_scraper.py -v
-
-# Run a specific test function
-uv run python -m pytest tests/test_scraper.py::test_function_name -v
-
-# Run tests matching a pattern
-uv run python -m pytest tests/ -v -k "test_name_pattern"
-```
-
-### Running the Application
-
-```bash
-# Show help for all commands
+just run                       # show the help of one console script
 uv run mintlify-download --help
 uv run gitbook-download --help
 uv run mkdocs-download --help
 uv run readme-download --help
-
-# Example runs
-uv run mintlify-download https://docs.example.com/ --output ./docs --verbose
-uv run gitbook-download https://docs.example.com/ --concurrency 5 --skip-existing
+uv run docusaurus-download --help
+uv run stoplight-download --help
+uv run bitget-download --help
+uv run htx-download --help
 ```
 
-## Code Style Guidelines
+## Testing
 
-### Python Configuration
+The repository has no test suite yet. When you add one:
 
-- **Python**: 3.10+ required
-- **Package Manager**: uv (preferred)
-- **Line Length**: 100 characters
-- **Quote Style**: Double quotes for strings
-- **Indent**: 4 spaces
-
-### Import Organization
-
-Group imports with blank lines between:
-
-1. Standard library (alphabetized)
-2. Third-party packages (alphabetized)
-3. Local imports (alphabetized)
-
-```python
-import asyncio
-import os
-from dataclasses import dataclass
-from urllib.parse import urljoin, urlparse
-
-import click
-import httpx
-from bs4 import BeautifulSoup
-from rich.console import Console
-
-from mintlify_download.scraper import MintlifyScraper, ScraperConfig
-```
-
-### Naming Conventions
-
-- **Classes**: PascalCase (`MintlifyScraper`, `ScraperConfig`)
-- **Functions/Methods**: snake_case (`download_file`)
-- **Variables**: snake_case (`base_url`)
-- **Private methods**: Leading underscore (`_normalize_url`)
-- **Constants**: UPPER_SNAKE_CASE (`DEFAULT_TIMEOUT`)
-
-### Type Hints
-
-- Use type hints for all function parameters and return values
-- Use `dataclasses` for configuration and data structures
-- Use `|` union syntax (Python 3.10+) instead of `Optional` or `Union`
-
-```python
-@dataclass
-class ScraperConfig:
-    base_url: str
-    output_dir: str = "./downloaded_docs"
-    concurrency: int = 10
-    timeout: float = 30.0
-
-
-async def _download(self, url: str) -> tuple[bytes, str] | None: ...
-```
-
-### Error Handling
-
-```python
-try:
-    result = await self._download(url)
-except httpx.HTTPError as e:
-    console.print(f"[red]HTTP error: {e}[/red]")
-    raise ScrapingError(f"Failed to download {url}") from e
-```
-
-### Async/Await Patterns
-
-```python
-async def _worker(self, client: httpx.AsyncClient) -> None:
-    while True:
-        try:
-            url = await asyncio.wait_for(self.urls_to_visit.get(), timeout=5.0)
-        except asyncio.TimeoutError:
-            break
-        async with self.semaphore:
-            await self._process_url(client, url)
-```
-
-### Docstrings
-
-Use triple-quoted docstrings for all public functions, classes, and modules. Keep docstrings concise but descriptive.
-
-### CLI Interface
-
-- Use Click for CLI
-- Provide sensible defaults for all options
-- Include help text for all options
-- Use Rich for console output
-- Handle `KeyboardInterrupt` for graceful shutdown
-
-### File Structure
-
-- Packages: `mintlify_download`, `gitbook_download`, `mkdocs_download`, `readme_download`
-- Each package: `__init__.py`, `cli.py`, `scraper.py`, `py.typed`
-- Use relative imports within packages
-
-### Linting Rules (Ruff)
-
-Enabled: E, W, F, I, B, C4, UP
-Ignored: E501 (line length), B008 (function calls in defaults), C901 (complexity)
-
-## Development Workflow
-
-1. **Before coding**: Run `make check` for clean starting point
-2. **During development**: Run `make lint-fix && make format` frequently
-3. **Before commit**: Run `make check` to verify code quality
-4. **Add tests**: Include tests for new functionality
-
-## Architecture Patterns
-
-### Scraper Classes
-
-- Separate configuration from implementation using dataclasses
-- Use composition over inheritance
-- Keep scrapers focused on single responsibility
-
-### Data Flow
-
-1. Parse and validate configuration
-2. Discover URLs (mint.json, HTML parsing)
-3. Filter and deduplicate URLs
-4. Download content concurrently
-5. Process images and update references
-6. Validate and save files
-7. Report statistics
-
-### Security
-
-- Validate URLs to prevent directory traversal
-- Sanitize and normalize file paths
-- Use appropriate timeouts
-- Never log sensitive data
+- Put the tests under `tests/`, one file per platform package.
+- Use `pytest` fixtures for setup and teardown, `pytest.raises` for exceptions, and `pytest.approx` for floats.
+- Update the `just test` recipe to run the suite, then add `just test` to the verification loop above.
+- Mark a test that needs the network with `@pytest.mark.network` so the default run stays offline.

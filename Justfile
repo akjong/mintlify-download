@@ -23,7 +23,7 @@ check:
     uv run ruff check . && uv run ruff format --check .
 
 test:
-    uv run python -m pytest tests/ -v
+    @echo "no test suite yet: add tests under tests/ and update this recipe"
 
 clean:
     rm -rf dist/
@@ -33,3 +33,35 @@ clean:
 
 run:
     uv run mintlify-download --help
+
+# Default recipe to display help
+default:
+  @just --list
+
+# Build the package
+build:
+  uv build
+
+# Sync all dependencies
+sync:
+  uv sync --all-groups
+
+# Check for Chinese characters
+check-cn:
+  rg --line-number --column "\p{Han}"
+
+# Full CI check
+ci: lint test build
+
+# Install all required development tools
+setup:
+  uv sync --all-groups
+  cargo install typos-cli
+
+# Lock dependencies
+lock:
+  uv lock
+
+# Update all dependencies
+update:
+  uv lock --upgrade
